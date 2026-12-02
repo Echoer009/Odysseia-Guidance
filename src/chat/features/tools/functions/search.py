@@ -126,15 +126,11 @@ async def _execute_channel_search(
     bot, query: str, guild_id: int, channel_id: Optional[int] = None
 ) -> List[Dict[str, Any]]:
     try:
+        # bot 只能用 guild 级搜索；NSFW 频道需 include_nsfw，否则全服搜索会静默跳过、按频道过滤会 403
+        route = Route("GET", "/guilds/{guild_id}/messages/search", guild_id=guild_id)
+        params = {"content": query, "include_nsfw": "true", "sort_by": "relevance"}
         if channel_id:
-            route = Route(
-                "GET", "/channels/{channel_id}/messages/search", channel_id=channel_id
-            )
-        else:
-            route = Route(
-                "GET", "/guilds/{guild_id}/messages/search", guild_id=guild_id
-            )
-        params = {"content": query}
+            params["channel_id"] = channel_id
         data = await bot.http.request(route, params=params)
         return _format_channel_results(data.get("messages", []))
     except discord.Forbidden:
