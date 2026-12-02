@@ -166,13 +166,13 @@ class AIChatCog(commands.Cog):
 
         # 检查是否在帖子中，以及帖子创建者是否禁用了回复
         if isinstance(message.channel, discord.Thread):
-            # 检查帖子的创建者
-            thread_owner = message.channel.owner
-            if thread_owner and await coin_service.blocks_thread_replies(
-                thread_owner.id
-            ):
+            # 直接使用 owner_id（网关数据恒有值）。
+            # 不要用 thread.owner：那是成员缓存查找，帖主不在缓存时返回 None，
+            # 会导致告示牌(blocks_thread_replies)拦截被静默跳过。
+            owner_id = message.channel.owner_id
+            if owner_id and await coin_service.blocks_thread_replies(owner_id):
                 log.info(
-                    f"帖子 '{message.channel.name}' 的创建者 {thread_owner.id} 已禁用回复，跳过消息处理。"
+                    f"帖子 '{message.channel.name}' 的创建者 {owner_id} 已禁用回复，跳过消息处理。"
                 )
                 return
 
@@ -199,6 +199,7 @@ class AIChatCog(commands.Cog):
         # 在退出 typing 状态后发送回复
         if chat_result and chat_result.content:
             response_text = chat_result.content
+            text_length = self._get_text_length_without_emojis(response_text)
             ab_arm = chat_result.ab_arm
             ab_embed = _build_ab_rating_embed() if ab_arm else None
             ab_view = ABRatingView() if ab_arm else None
@@ -239,7 +240,7 @@ class AIChatCog(commands.Cog):
                     else:
                         log.error("总结图片生成失败，将作为文本尝试发送。")
 
-                # 2. 如果不是长篇总结，则检查是否在豁免频道或帖子 (常规长消息可直接发送)
+                # 2. 豁免频道或帖子允许常规长消息直接发送
                 unrestricted_ids = await config_override_service.get_json(
                     "channels.unrestricted_ids", chat_config.UNRESTRICTED_CHANNEL_IDS
                 )
@@ -269,10 +270,7 @@ class AIChatCog(commands.Cog):
                 dm_threshold = await config_override_service.get(
                     "reply.dm_threshold", MESSAGE_SETTINGS["DM_THRESHOLD"]
                 )
-                if (
-                    self._get_text_length_without_emojis(response_text)
-                    > dm_threshold
-                ):
+                if text_length > dm_threshold:
                     try:
                         channel_mention = (
                             message.channel.mention
@@ -359,7 +357,10 @@ class AIChatCog(commands.Cog):
                 location_name = "私信中"
 
             chat_result = await chat_service.handle_chat_message(
-                message, processed_data, guild_name, location_name
+                message,
+                processed_data,
+                guild_name,
+                location_name,
             )
 
             # 3. 返回回复结果

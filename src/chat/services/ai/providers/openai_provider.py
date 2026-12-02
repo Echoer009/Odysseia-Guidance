@@ -12,6 +12,7 @@ OpenAI Compatible Provider - 支持所有 OpenAI 兼容端点
 import os
 import json
 import logging
+import time
 from typing import Optional, Dict, Any, List
 
 import httpx
@@ -99,7 +100,7 @@ class OpenAICompatibleProvider(BaseProvider):
                     "Authorization": f"Bearer {self.api_key}",
                     "Content-Type": "application/json",
                 },
-                timeout=120.0,
+                timeout=180.0,
             )
         return self._client
 
@@ -117,6 +118,7 @@ class OpenAICompatibleProvider(BaseProvider):
         config: Optional[GenerationConfig] = None,
         tools: Optional[List[Any]] = None,
         model: Optional[str] = None,
+        stream: bool = True,
         **kwargs,
     ) -> GenerationResult:
         """
@@ -127,6 +129,7 @@ class OpenAICompatibleProvider(BaseProvider):
             config: 生成配置
             tools: 工具列表（ToolDeclaration 列表）
             model: 模型名称
+            stream: 是否使用流式请求（默认开启，避免上游按非流式整包阻塞）
             **kwargs: 其他参数
 
         Returns:
@@ -138,59 +141,110 @@ class OpenAICompatibleProvider(BaseProvider):
         config = config or GenerationConfig()
         model_name = model or self.default_model
 
+        t0 = time.monotonic()
+        body_bytes = b""
+        img_info = "images=?"
         try:
             client = self._get_client()
 
             # 构建请求体
-            request_body = self._build_request_body(messages, config, tools, model_name)
+            request_body = self._build_request_body(
+                messages, config, tools, model_name, stream=stream
+            )
+
+            # 请求体审计信息（体积/图片数/图片 base64 总量），供排障定位
+            body_bytes = json.dumps(request_body, ensure_ascii=False).encode("utf-8")
+            _n_img = 0
+            _img_chars = 0
+            for _m in request_body.get("messages", []):
+                _c = _m.get("content")
+                if isinstance(_c, list):
+                    for _p in _c:
+                        if isinstance(_p, dict) and _p.get("type") == "image_url":
+                            _n_img += 1
+                            _img_chars += len(str(_p.get("image_url", {}).get("url", "")))
+            img_info = f"images={_n_img}, img_b64_kb={_img_chars // 1024}"
 
             # 调用 API
-            response = await client.post(
-                "/chat/completions",
-                json=request_body,
-            )
-            response.raise_for_status()
+            if stream:
+                result_data = await self._stream_completion(
+                    client=client,
+                    body_bytes=body_bytes,
+                    model_name=model_name,
+                    started_at=t0,
+                )
+            else:
+                response = await client.post(
+                    "/chat/completions",
+                    content=body_bytes,
+                    headers={"Content-Type": "application/json"},
+                )
+                response.raise_for_status()
 
-            try:
-                result_data = response.json()
-            except Exception as json_e:
-                content_type = response.headers.get("content-type", "")
-                body_preview = response.text[:500]
-                log.error(
-                    f"OpenAI Compatible 响应 JSON 解析失败: {json_e}\n"
-                    f"HTTP 状态码: {response.status_code}\n"
-                    f"Content-Type: {content_type}\n"
-                    f"响应体(前500字符): {body_preview!r}"
-                )
-                # HTML 响应几乎必然是 base_url 配置错误：请求打到了网站首页而非 API 端点
-                if "html" in content_type.lower():
-                    hint = (
-                        "API 返回了 HTML 页面而非 JSON。这几乎一定是 base_url 配置错误"
-                        "（请求打到了网站首页而不是 API 端点）。"
-                        f"当前 base_url={self.base_url!r}，请确认是否需要补充 API 路径前缀"
-                        "（例如 OpenAI 兼容端点通常需要 /v1）。"
+                try:
+                    result_data = response.json()
+                except Exception as json_e:
+                    content_type = response.headers.get("content-type", "")
+                    body_preview = response.text[:500]
+                    log.error(
+                        f"OpenAI Compatible 响应 JSON 解析失败: {json_e}\n"
+                        f"HTTP 状态码: {response.status_code}\n"
+                        f"Content-Type: {content_type}\n"
+                        f"响应体(前500字符): {body_preview!r}"
                     )
-                else:
-                    hint = "响应体不是合法 JSON。"
-                raise GenerationError(
-                    f"响应解析失败 (HTTP {response.status_code}, "
-                    f"Content-Type: {content_type}): {hint}",
-                    provider_type=self.provider_type,
-                    original_error=json_e,
-                )
+                    # HTML 响应几乎必然是 base_url 配置错误：请求打到了网站首页而非 API 端点
+                    if "html" in content_type.lower():
+                        hint = (
+                            "API 返回了 HTML 页面而非 JSON。这几乎一定是 base_url 配置错误"
+                            "（请求打到了网站首页而不是 API 端点）。"
+                            f"当前 base_url={self.base_url!r}，请确认是否需要补充 API 路径前缀"
+                            "（例如 OpenAI 兼容端点通常需要 /v1）。"
+                        )
+                    else:
+                        hint = "响应体不是合法 JSON。"
+                    raise GenerationError(
+                        f"响应解析失败 (HTTP {response.status_code}, "
+                        f"Content-Type: {content_type}): {hint}",
+                        provider_type=self.provider_type,
+                        original_error=json_e,
+                    )
 
             # 处理响应
+            _usage = result_data.get("usage") or {}
+            _pt = _usage.get("prompt_tokens") or 0
+            if _pt >= 60000:
+                log.warning(
+                    f"[请求体审计] model={model_name}, prompt_tokens={_pt}, "
+                    f"body={len(body_bytes) // 1024}KB, {img_info}, "
+                    f"elapsed={time.monotonic() - t0:.1f}s"
+                )
             return self._process_response(result_data, model_name)
 
         except httpx.HTTPStatusError as e:
-            log.error(f"OpenAI Compatible API HTTP 错误: {e}")
+            try:
+                error_body = (await e.response.aread()).decode("utf-8", "replace")
+            except Exception:
+                error_body = ""
+            _rid = (
+                e.response.headers.get("x-request-id")
+                or e.response.headers.get("cf-ray")
+                or "-"
+            )
+            log.error(
+                f"OpenAI Compatible API HTTP 错误: {e} | status={e.response.status_code}, "
+                f"elapsed={time.monotonic() - t0:.1f}s, body={len(body_bytes) // 1024}KB, "
+                f"{img_info}, req_id={_rid}, response={error_body[:500]!r}"
+            )
             raise GenerationError(
-                f"OpenAI Compatible API 错误: {e.response.text}",
+                f"OpenAI Compatible API 错误: {error_body or e}",
                 provider_type=self.provider_type,
                 original_error=e,
             )
         except httpx.RequestError as e:
-            log.error(f"OpenAI Compatible API 请求错误: {e}")
+            log.error(
+                f"OpenAI Compatible API 请求错误: {type(e).__name__} {e!r} | "
+                f"elapsed={time.monotonic() - t0:.1f}s, body={len(body_bytes) // 1024}KB, {img_info}"
+            )
             raise GenerationError(
                 f"OpenAI Compatible API 请求失败: {e}",
                 provider_type=self.provider_type,
@@ -212,6 +266,7 @@ class OpenAICompatibleProvider(BaseProvider):
         tool_executor: Optional[Any] = None,
         max_iterations: int = 25,
         model: Optional[str] = None,
+        stream: bool = True,
         **kwargs,
     ) -> GenerationResult:
         """
@@ -224,6 +279,7 @@ class OpenAICompatibleProvider(BaseProvider):
             tool_executor: 工具执行函数
             max_iterations: 最大迭代次数
             model: 模型名称
+            stream: 是否使用流式请求
             **kwargs: 其他参数
 
         Returns:
@@ -233,7 +289,13 @@ class OpenAICompatibleProvider(BaseProvider):
         model_name = model or self.default_model
 
         if not tools or not tool_executor:
-            return await self.generate(messages, config, tools, model_name)
+            return await self.generate(
+                messages,
+                config,
+                tools,
+                model_name,
+                stream=stream,
+            )
 
         conversation_history = messages.copy()
 
@@ -249,6 +311,7 @@ class OpenAICompatibleProvider(BaseProvider):
                     config=config,
                     tools=tools,
                     model=model_name,
+                    stream=stream,
                 )
 
                 # 检查是否有工具调用
@@ -311,6 +374,7 @@ class OpenAICompatibleProvider(BaseProvider):
                 config=config,
                 tools=None,
                 model=model_name,
+                stream=stream,
             )
 
         except Exception as e:
@@ -475,11 +539,12 @@ class OpenAICompatibleProvider(BaseProvider):
                             image_bytes = item.get("image_bytes")
                             if image_bytes:
                                 try:
-                                    import base64
+                                    from src.chat.utils.image_utils import (
+                                        bytes_to_model_base64,
+                                    )
 
-                                    mime_type = item.get("mime_type", "image/png")
-                                    b64_data = base64.b64encode(image_bytes).decode(
-                                        "utf-8"
+                                    b64_data, mime_type = bytes_to_model_base64(
+                                        image_bytes
                                     )
                                     image_parts.append(
                                         {
@@ -652,6 +717,7 @@ class OpenAICompatibleProvider(BaseProvider):
         config: GenerationConfig,
         tools: Optional[List[Any]],
         model: str,
+        stream: bool = True,
     ) -> Dict[str, Any]:
         """
         构建 API 请求体
@@ -661,6 +727,7 @@ class OpenAICompatibleProvider(BaseProvider):
             config: 生成配置
             tools: 工具列表
             model: 模型名称
+            stream: 是否请求 SSE 流式响应
 
         Returns:
             Dict: API 请求体
@@ -675,6 +742,9 @@ class OpenAICompatibleProvider(BaseProvider):
             "top_p": config.top_p,
             "max_tokens": config.max_output_tokens,
         }
+
+        if stream:
+            body["stream"] = True
 
         # 添加频率和存在惩罚
         if config.frequency_penalty is not None:
@@ -696,7 +766,161 @@ class OpenAICompatibleProvider(BaseProvider):
         if tools:
             body["tools"] = tools
 
+        # 透传模型 generation_config 中的扩展参数(如 z.ai 的 reasoning_effort)
+        try:
+            from ..config.models import get_model_config
+
+            mc = get_model_config(model)
+            if mc and mc.generation_config and mc.generation_config.extra_params:
+                for k, v in mc.generation_config.extra_params.items():
+                    body.setdefault(k, v)
+        except Exception as e:
+            log.debug(f"透传扩展生成参数失败: {e}")
+
         return body
+
+    async def _stream_completion(
+        self,
+        client: httpx.AsyncClient,
+        body_bytes: bytes,
+        model_name: str,
+        started_at: float,
+    ) -> Dict[str, Any]:
+        """发起 SSE 流式请求，并把分片拼装成与非流式响应相同的结构。"""
+        content_parts: List[str] = []
+        tool_call_acc: Dict[int, Dict[str, Any]] = {}
+        usage: Dict[str, Any] = {}
+        finish_reason = "stop"
+        chunk_count = 0
+
+        async with client.stream(
+            "POST",
+            "/chat/completions",
+            content=body_bytes,
+            headers={"Content-Type": "application/json"},
+        ) as response:
+            response.raise_for_status()
+
+            content_type = response.headers.get("content-type", "")
+            if "text/event-stream" not in content_type.lower():
+                # 个别中转会无视 stream 参数直接回整包 JSON，这里按非流式响应兼容
+                payload = await response.aread()
+                try:
+                    return json.loads(payload)
+                except json.JSONDecodeError as e:
+                    raise GenerationError(
+                        f"上游未返回 SSE 且响应不是合法 JSON: {payload[:300]!r}",
+                        provider_type=self.provider_type,
+                        original_error=e,
+                    )
+
+            async for raw_line in response.aiter_lines():
+                line = raw_line.strip()
+                if not line or line.startswith(":"):
+                    continue
+                if not line.startswith("data:"):
+                    continue
+                data = line[len("data:") :].strip()
+                if data == "[DONE]":
+                    break
+                try:
+                    event = json.loads(data)
+                except json.JSONDecodeError:
+                    log.warning(f"[流式] 跳过无法解析的 SSE 分片: {data[:200]!r}")
+                    continue
+
+                chunk_count += 1
+                if chunk_count == 1:
+                    log.info(
+                        f"[流式] 首包到达: model={model_name}, "
+                        f"first_byte={time.monotonic() - started_at:.1f}s"
+                    )
+
+                if event.get("usage"):
+                    usage = event["usage"]
+
+                choices = event.get("choices") or []
+                if not choices:
+                    continue
+                choice = choices[0]
+                delta = choice.get("delta") or {}
+
+                text = self._extract_delta_text(delta)
+                if text:
+                    content_parts.append(text)
+
+                for call_delta in delta.get("tool_calls") or []:
+                    self._accumulate_tool_call_delta(tool_call_acc, call_delta)
+
+                if choice.get("finish_reason"):
+                    finish_reason = choice["finish_reason"]
+
+        content = "".join(content_parts)
+        message: Dict[str, Any] = {"role": "assistant", "content": content}
+        if tool_call_acc:
+            message["tool_calls"] = [
+                tool_call_acc[index] for index in sorted(tool_call_acc)
+            ]
+            for index, call in enumerate(message["tool_calls"]):
+                if not call.get("id"):
+                    call["id"] = f"call_{index}"
+            if finish_reason == "stop":
+                finish_reason = "tool_calls"
+
+        log.info(
+            f"[流式] 流结束: model={model_name}, chunks={chunk_count}, "
+            f"text_chars={len(content)}, tool_calls={len(tool_call_acc)}, "
+            f"elapsed={time.monotonic() - started_at:.1f}s"
+        )
+        return {
+            "model": model_name,
+            "choices": [
+                {
+                    "index": 0,
+                    "message": message,
+                    "finish_reason": finish_reason,
+                }
+            ],
+            "usage": usage,
+        }
+
+    @staticmethod
+    def _extract_delta_text(delta: Dict[str, Any]) -> str:
+        """提取一个流式 delta 中的文本内容，兼容字符串与多模态列表两种形态。"""
+        content = delta.get("content")
+        if isinstance(content, str):
+            return content
+        if isinstance(content, list):
+            parts: List[str] = []
+            for item in content:
+                if isinstance(item, str):
+                    parts.append(item)
+                elif isinstance(item, dict) and item.get("text"):
+                    parts.append(item["text"])
+            return "".join(parts)
+        return ""
+
+    @staticmethod
+    def _accumulate_tool_call_delta(
+        accumulator: Dict[int, Dict[str, Any]], call_delta: Dict[str, Any]
+    ) -> None:
+        """按 index 累积流式 tool_calls 分片。"""
+        index = call_delta.get("index", 0)
+        call = accumulator.setdefault(
+            index,
+            {
+                "id": "",
+                "type": "function",
+                "function": {"name": "", "arguments": ""},
+            },
+        )
+        if call_delta.get("id"):
+            call["id"] = call_delta["id"]
+        function_delta = call_delta.get("function") or {}
+        if function_delta.get("name"):
+            call["function"]["name"] += function_delta["name"]
+        if function_delta.get("arguments"):
+            call["function"]["arguments"] += function_delta["arguments"]
 
     def _process_response(
         self, response_data: Dict[str, Any], model_name: str

@@ -7,9 +7,29 @@ from discord.ext import commands
 import re
 from collections import OrderedDict
 from src.chat.config import chat_config
+from src.chat.config.emoji_config import EMOJI_MAPPINGS
+from src.chat.utils.emoji_normalize import normalize_emojis_for_model
 from src.chat.services.config_override_service import config_override_service
 
 log = logging.getLogger(__name__)
+
+# --- 括号表情归一化: 历史消息里 （疑惑）/(疑惑) -> <疑惑> ---
+# 仅匹配括号内恰好是一个表情名(允许首尾空白)的情况,其余括号内容一律不动
+_EMOTE_NAMES = [
+    p.pattern.replace("\\<", "").replace("\\>", "")
+    for p, _ in EMOJI_MAPPINGS
+    if p.pattern.replace("\\<", "").replace("\\>", "")
+]
+_PAREN_EMOTE_RE = re.compile(
+    r"[（(][\s　]*(" + "|".join(_EMOTE_NAMES) + r")[\s　]*[）)]"
+)
+
+
+def normalize_paren_emojis(text: str) -> str:
+    """把括号包裹的表情名归一为占位符。括号内不是纯表情名时保持原样。"""
+    if not text:
+        return text
+    return _PAREN_EMOTE_RE.sub(lambda m: "<" + m.group(1) + ">", text)
 
 
 class ContextServiceTest:
@@ -236,7 +256,10 @@ class ContextServiceTest:
                 return f"@{member.display_name}" if member else "@未知用户"
 
             content = re.sub(r"<@!?(\d+)>", replace_mention, content)
-        content = re.sub(r"<a?:\w+:\d+>", "", content)
+        # Discord 自定义表情统一转成 <中文占位符>/<name>（不再直接丢弃）
+        content = normalize_emojis_for_model(content)
+        # 归一化括号表情: （疑惑）/(疑惑) -> <疑惑> (仅括号内恰好是表情名)
+        content = normalize_paren_emojis(content)
         return content.strip()
 
 

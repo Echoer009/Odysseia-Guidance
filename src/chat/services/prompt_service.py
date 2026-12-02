@@ -12,6 +12,10 @@ import discord
 
 from src.chat.config.prompts import PROMPT_CONFIG, PERSONA_VARIANTS
 from src.chat.config import chat_config
+from src.chat.utils.emoji_normalize import (
+    emoji_name_to_placeholder,
+    normalize_emojis_for_model,
+)
 from src.chat.services.ai.config.models import get_model_config, get_prompt_config
 from src.chat.services.config_override_service import config_override_service
 from src.chat.services.event_service import event_service
@@ -106,31 +110,9 @@ class PromptService:
         Returns:
             tuple[str, str]: (base64 字符串, MIME 类型)
         """
-        # 确定图片格式和 MIME 类型
-        img_format = pil_image.format or "PNG"
-        if img_format.upper() == "JPEG":
-            mime_type = "image/jpeg"
-        elif img_format.upper() == "GIF":
-            mime_type = "image/gif"
-        elif img_format.upper() == "WEBP":
-            mime_type = "image/webp"
-        else:
-            img_format = "PNG"
-            mime_type = "image/png"
+        from src.chat.utils.image_utils import pil_to_model_base64
 
-        # 转换为 base64
-        buffer = io.BytesIO()
-        # 如果图片有调色板或透明度，需要特殊处理
-        if pil_image.mode in ("P", "RGBA"):
-            if img_format == "JPEG":
-                pil_image = pil_image.convert("RGB")
-        elif pil_image.mode != "RGB" and img_format == "JPEG":
-            pil_image = pil_image.convert("RGB")
-
-        pil_image.save(buffer, format=img_format)
-        image_base64 = base64.b64encode(buffer.getvalue()).decode("utf-8")
-
-        return image_base64, mime_type
+        return pil_to_model_base64(pil_image)
 
     def _get_persona_system_prompt(
         self, persona_style: str, model_name: Optional[str]
@@ -566,6 +548,8 @@ class PromptService:
             role = msg.get("role", "unknown")
             parts = msg.get("parts", [])
             text = " ".join(p for p in parts if isinstance(p, str)) if isinstance(parts, list) else str(parts)
+            # 历史里可能存有 __EMOJI_x__/<:name:id>/[表情: x] 等形态，统一为 <中文>
+            text = normalize_emojis_for_model(text)
             if not text.strip():
                 continue
 
@@ -626,6 +610,7 @@ class PromptService:
 
         # --- 新增：帖子首楼注入 ---
         # 使用 message_processor 中的通用检测函数
+        thread_first_post = None
         if channel and message:
             from src.chat.services.message_processor import detect_bot_location
 
@@ -659,7 +644,9 @@ class PromptService:
                                 pass
 
                         # 构建帖子首楼注入
-                        starter_content = first_message.content
+                        starter_content = normalize_emojis_for_model(
+                            first_message.content
+                        )
                         thread_title = thread.name
                         tags = (
                             ", ".join([tag.name for tag in thread.applied_tags])
@@ -674,9 +661,11 @@ class PromptService:
 首楼内容:
 {starter_content}
 </thread_first_post>"""
-
-                        # 保存帖子首楼内容，稍后注入
-                        self._thread_first_post_to_inject = thread_first_post
+                        thread_note = chat_config.THREAD_PROMPT_NOTES.get(thread.id)
+                        if thread_note:
+                            thread_first_post += (
+                                f"\n<thread_note>\n{thread_note}\n</thread_note>"
+                            )
                 except Exception as e:
                     log.warning(f"获取帖子首楼内容失败: {e}")
 
@@ -713,12 +702,10 @@ class PromptService:
         final_conversation.append({"role": "model", "parts": ["我在线啦，随时开聊！"]})
 
         # --- 注入帖子首楼内容（保存人设后面） ---
-        if hasattr(self, "_thread_first_post_to_inject"):
-            thread_first_post = self._thread_first_post_to_inject
+        if thread_first_post:
             final_conversation.append({"role": "user", "parts": [thread_first_post]})
             final_conversation.append({"role": "model", "parts": ["了解了"]})
             log.info("已将帖子首楼内容注入到人设之后")
-            delattr(self, "_thread_first_post_to_inject")
 
         # --- 用户画像注入（不包含好感度） ---
         user_profile_prompt = ""
@@ -766,7 +753,9 @@ class PromptService:
                 profile_details.append(f"{display_name}: {value}")
 
             if profile_details:
-                user_profile_prompt = "\n" + "\n".join(profile_details)
+                user_profile_prompt = normalize_emojis_for_model(
+                    "\n" + "\n".join(profile_details)
+                )
 
         if user_profile_prompt:
             final_conversation.append(
@@ -785,7 +774,7 @@ class PromptService:
                 {
                     "role": "user",
                     "parts": [
-                        f'<memory user="{user_name}">\n这是你记住的关于 {user_name} 的一些重要信息，请在互动时参考这些记忆\n{memory_notes}\n</memory>'
+                        f'<memory user="{user_name}">\n这是你记住的关于 {user_name} 的一些重要信息，请在互动时参考这些记忆\n{normalize_emojis_for_model(memory_notes)}\n</memory>'
                     ],
                 }
             )
@@ -938,6 +927,9 @@ class PromptService:
 
                 # 2. 添加表情图片（携带 source 信息）
                 emoji_name = match.group(1)
+                # 表情文本 token：模型看到的文字形态统一为 <中文占位符>/<name>，图片紧随其后
+                placeholder = emoji_name_to_placeholder(emoji_name)
+                processed_parts.append(f"<{placeholder or emoji_name}>")
                 if emoji_name in emoji_map:
                     try:
                         pil_image = Image.open(
@@ -1123,7 +1115,9 @@ class PromptService:
                             except discord.NotFound:
                                 pass
 
-                        starter_content = first_message.content
+                        starter_content = normalize_emojis_for_model(
+                            first_message.content
+                        )
                         thread_title = thread.name
                         tags = (
                             ", ".join([tag.name for tag in thread.applied_tags])
@@ -1138,6 +1132,11 @@ class PromptService:
 首楼内容:
 {starter_content}
 </thread_first_post>"""
+                        thread_note = chat_config.THREAD_PROMPT_NOTES.get(thread.id)
+                        if thread_note:
+                            thread_first_post += (
+                                f"\n<thread_note>\n{thread_note}\n</thread_note>"
+                            )
                 except Exception as e:
                     log.warning(f"获取帖子首楼内容失败: {e}")
 
@@ -1218,7 +1217,9 @@ class PromptService:
                 profile_details.append(f"{display_name}: {value}")
 
             if profile_details:
-                user_profile_prompt = "\n" + "\n".join(profile_details)
+                user_profile_prompt = normalize_emojis_for_model(
+                    "\n" + "\n".join(profile_details)
+                )
 
         if user_profile_prompt:
             final_conversation.append(
@@ -1237,7 +1238,7 @@ class PromptService:
                 {
                     "role": "user",
                     "parts": [
-                        f'<memory user="{user_name}">\n这是你记住的关于 {user_name} 的一些重要信息，请在互动时参考这些记忆\n{memory_notes}\n</memory>'
+                        f'<memory user="{user_name}">\n这是你记住的关于 {user_name} 的一些重要信息，请在互动时参考这些记忆\n{normalize_emojis_for_model(memory_notes)}\n</memory>'
                     ],
                 }
             )
@@ -1388,6 +1389,9 @@ class PromptService:
                     processed_parts.append(text_segment)
 
                 emoji_name = match.group(1)
+                # 表情文本 token：模型看到的文字形态统一为 <中文占位符>/<name>，图片紧随其后
+                placeholder = emoji_name_to_placeholder(emoji_name)
+                processed_parts.append(f"<{placeholder or emoji_name}>")
                 if emoji_name in emoji_map:
                     try:
                         pil_image = Image.open(

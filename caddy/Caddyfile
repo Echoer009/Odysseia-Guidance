@@ -11,6 +11,30 @@ echonion.org {
     handle /v1/* {
         reverse_proxy new-api:3000
     }
+    # Discord 特权意图申请用的功能截图（文件在 caddy_data 卷 /data/intent-demo）
+    handle_path /intent-demo/* {
+        root * /data/intent-demo
+        file_server
+    }
+    handle /music/reg {
+        redir https://echonion.org/music/reg/start 302
+    }
+    handle_path /music/reg/* {
+        reverse_proxy music-register:8000
+    }
+    handle /music/* {
+        reverse_proxy navidrome:4533
+    }
+    # nion-auth：Team 登录（Discord / 邮箱）、电脑端落地页与安装脚本、Team 邀请页、App Links 校验文件（不剥前缀）
+    @nionauth path /auth/* /pc /pc/* /t/* /.well-known/assetlinks.json
+    handle @nionauth {
+        reverse_proxy nion-auth:8000
+    }
+    # Nion Super Agent relay（WebSocket 也走这里，handle_path 会剥掉 /agent 前缀）
+    handle_path /agent/* {
+        reverse_proxy nion-relay:8790
+    }
+
     reverse_proxy lobby_web:8002
 }
 

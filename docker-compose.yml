@@ -41,19 +41,6 @@ services:
         condition: service_started
         required: false
 
-  searxng:
-    image: searxng/searxng:latest
-    container_name: ${INSTANCE_NAME:-odysseia}_searxng
-    restart: unless-stopped
-    expose:
-      - "8080"
-    volumes:
-      - ./data/searxng:/etc/searxng:rw
-    environment:
-      - SEARXNG_BASE_URL=http://localhost:8080/
-    networks:
-      - bot_network
-
   blackjack_web:
     # build:
     #   context: .

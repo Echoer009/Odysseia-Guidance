@@ -26,6 +26,7 @@ from src.chat.features.tools.services.global_tool_settings_service import (
 )
 from src.chat.features.tools.tool_declaration import ToolDeclaration
 from src.chat.features.tools.llm_adapters import to_gemini_tools
+from src.chat.utils.emoji_normalize import normalize_emoji_values
 from src.chat.services.ai.providers.provider_format import ProviderFormat
 
 log = logging.getLogger(__name__)
@@ -482,9 +483,14 @@ class ToolService:
                 return part
             else:
                 # 这是一个标准的文本/JSON结果（包括错误信息）
+                # 工具结果中的 Discord 表情统一转 <中文占位符>/<name> 再进入模型上下文
+                normalized_result = normalize_emoji_values(result) if result else result
                 part = types.Part.from_function_response(
                     name=tool_name,
-                    response={"result": result or "操作成功完成，但没有返回文本内容。"},
+                    response={
+                        "result": normalized_result
+                        or "操作成功完成，但没有返回文本内容。"
+                    },
                 )
                 if log_detailed:
                     log.info(f"已为 '{tool_name}' 构造标准的 FunctionResponse Part。")

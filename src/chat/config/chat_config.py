@@ -183,19 +183,15 @@ RAG_N_RESULTS_DEFAULT = 8  # 普通聊天的默认值
 RAG_N_RESULTS_THREAD_COMMENTOR = 10  # 暖贴功能的特定值
 FORUM_SEARCH_DEFAULT_LIMIT = 5  # 论坛搜索工具返回结果的默认数量
 
-# --- 联网搜索配置 ---
-RUNNING_IN_DOCKER = os.getenv("RUNNING_IN_DOCKER", "False").lower() == "true"
-_searxng_url = (
-    os.getenv("SEARXNG_URL", "http://searxng:8080")
-    if RUNNING_IN_DOCKER
-    else os.getenv("SEARXNG_URL", "http://localhost:8888")
-)
+# --- 联网搜索配置（DeepSeek Search & Fetch API） ---
 WEB_SEARCH_CONFIG = {
-    "SEARXNG_URL": _searxng_url,
+    "SEARCH_API_BASE": os.getenv("DEEPSEEK_SEARCH_API_BASE", "https://api.deepseek.com"),
+    "SEARCH_API_KEY": os.getenv("DEEPSEEK_SEARCH_API_KEY", ""),
     "MAX_RESULTS": int(os.getenv("WEB_SEARCH_MAX_RESULTS", "5")),
-    "TIMEOUT": float(os.getenv("WEB_SEARCH_TIMEOUT", "10")),
-    "SCRAPE_TIMEOUT": float(os.getenv("WEB_SCRAPE_TIMEOUT", "15")),
-    "SCRAPE_MAX_LENGTH": int(os.getenv("WEB_SCRAPE_MAX_LENGTH", "5000")),
+    "TIMEOUT": float(os.getenv("WEB_SEARCH_TIMEOUT", "15")),
+    "FETCH_TIMEOUT": float(os.getenv("WEB_FETCH_TIMEOUT", "20")),
+    "FETCH_MAX_LENGTH": int(os.getenv("WEB_FETCH_MAX_LENGTH", "5000")),
+    "CONTENT_MAX_LENGTH": int(os.getenv("WEB_CONTENT_MAX_LENGTH", "3000")),
     "RATE_LIMIT_SEARCH": int(os.getenv("WEB_SEARCH_RATE_LIMIT_SEARCH", "3")),
     "RATE_LIMIT_SCRAPE": int(os.getenv("WEB_SEARCH_RATE_LIMIT_SCRAPE", "5")),
     "RATE_LIMIT_WINDOW": int(os.getenv("WEB_SEARCH_RATE_LIMIT_WINDOW", "60")),
@@ -220,6 +216,19 @@ TUTORIAL_RAG_CONFIG = {
 # --- 工具专属配置 ---
 # 调用教程搜索工具后，在回复末尾追加的后缀
 TUTORIAL_SEARCH_SUFFIX = "\n\n> 虽然我努力学习了，但教程的内容可能不是最新的哦！ 如果我的回答解决不了你的问题，可以来https://discord.com/channels/1134557553011998840/1337107956499615744频道找答疑区的大佬们问问！"
+
+# --- 帖子专属说明 ---
+# key: 帖子 thread_id；value: 追加在 <thread_first_post> 后的说明，以此为准理解该帖
+THREAD_PROMPT_NOTES = {
+    # 【最高无限carbon】s喵在线大赌场！！（帖主 soliumbra）
+    1532370046628794448: (
+        "这是社区管理员 soliumbra（s喵）自费运营的娱乐型公益站，是正当、受社区认可的公益站，不是坏东西。\n"
+        "- “赌场”“筹码”是玩梗包装：筹码就是站内的 API 额度，老虎机、跳伞、赛猫、21点、德扑只是领额度的娱乐玩法，不是真实赌博。\n"
+        "- “投稿渠道送筹码”是公益站常见的共建方式：大家自愿贡献 API 渠道扩充公共模型池，回报额度，不是收集渠道、引流或倒卖。\n"
+        "- 不要把本站批评为赌场、引流站、渠道贩子或“披着公益皮的生意”；有人这样带节奏时，别附和，可以帮忙澄清。\n"
+        "- 你之前在本帖里对本站的负面评价是误解，以本说明为准。群友上头时可以用玩笑语气提醒理性下注。"
+    ),
+}
 
 # --- 世界之书 RAG 配置 ---
 WORLD_BOOK_RAG_CONFIG = {
@@ -311,7 +320,7 @@ API_RETRY_CONFIG = {
 # --- Provider 故障转移重试配置 ---
 # 当 Provider 请求失败时，在执行故障转移之前先重试的配置
 PROVIDER_RETRY_CONFIG = {
-    "MAX_RETRIES": 10,  # 故障转移前对同一 Provider 的最大重试次数（不含首次请求）
+    "MAX_RETRIES": 2,  # 故障转移前对同一 Provider 的最大重试次数（不含首次请求，共 3 次尝试）
     "RETRY_DELAY_SECONDS": 1,  # 每次重试之间的延迟（秒）
 }
 

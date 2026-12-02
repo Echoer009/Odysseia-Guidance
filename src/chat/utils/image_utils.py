@@ -1,3 +1,4 @@
+import base64
 import io
 import logging
 from PIL import Image
@@ -121,3 +122,51 @@ def sanitize_image(image_bytes: bytes) -> Tuple[bytes, str]:
                 output_buffer.close()
             except Exception:
                 pass
+
+
+# --- 模型上下文图片策略 ---
+MODEL_IMAGE_MAX_DIMENSION = 384  # 发送给模型的最长边像素
+MODEL_IMAGE_QUALITY = 80  # WEBP 编码质量
+
+
+def pil_to_model_base64(pil_image: Image.Image) -> Tuple[str, str]:
+    """
+    将 PIL Image 缩放并重编码为适合模型上下文的小图 base64。
+    网关按文本 token 计 base64，图片体积直接决定 token 消耗，
+    因此统一转为 WEBP(质量 80) 且最长边不超过 384px。
+
+    Args:
+        pil_image: PIL Image 对象（GIF 只会取到首帧）
+
+    Returns:
+        Tuple[str, str]: (base64 字符串, MIME 类型)
+    """
+    img = pil_image
+    if img.mode not in ("RGB", "RGBA"):
+        img = img.convert("RGBA")
+    if max(img.size) > MODEL_IMAGE_MAX_DIMENSION:
+        ratio = MODEL_IMAGE_MAX_DIMENSION / max(img.size)
+        new_size = (
+            max(1, round(img.width * ratio)),
+            max(1, round(img.height * ratio)),
+        )
+        img = img.resize(new_size, Image.Resampling.LANCZOS)
+    buffer = io.BytesIO()
+    img.save(buffer, format="WEBP", quality=MODEL_IMAGE_QUALITY)
+    data = base64.b64encode(buffer.getvalue()).decode("utf-8")
+    buffer.close()
+    return data, "image/webp"
+
+
+def bytes_to_model_base64(image_bytes: bytes) -> Tuple[str, str]:
+    """
+    将图片字节流缩放并重编码为适合模型上下文的小图 base64。
+
+    Args:
+        image_bytes: 原始图片字节
+
+    Returns:
+        Tuple[str, str]: (base64 字符串, MIME 类型)
+    """
+    with Image.open(io.BytesIO(image_bytes)) as img:
+        return pil_to_model_base64(img)

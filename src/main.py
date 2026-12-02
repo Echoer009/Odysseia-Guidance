@@ -103,26 +103,24 @@ if sys.platform != "win32":
 
 def setup_logging():
     """
-    配置日志记录器，实现双通道输出：
-    - 控制台 (stdout/stderr): 默认只显示 INFO 及以上级别的日志。
-    - 日志文件 (bot_debug.log): 记录 DEBUG 及以上级别的所有日志，用于问题排查。
+    配置日志记录器，实现双通道输出，级别统一由 config.LOG_LEVEL (环境变量 LOG_LEVEL) 控制：
+    - 控制台 (stdout): INFO 及以上；WARNING 及以上走 stderr。
+    - 日志文件 (bot_debug.log): 同 LOG_LEVEL，需要排查问题时设 LOG_LEVEL=DEBUG。
     """
+    log_level = getattr(logging, config.LOG_LEVEL.upper(), logging.INFO)
+
     # 1. 创建一个统一的格式化器
     log_formatter = logging.Formatter(config.LOG_FORMAT, datefmt="%Y-%m-%d %H:%M:%S")
 
     # 2. 配置根 logger
-    #    为了让文件能记录 DEBUG 信息，根 logger 的级别必须是 DEBUG。
-    #    控制台输出的级别将在各自的 handler 中单独控制。
     root_logger = logging.getLogger()
-    root_logger.setLevel(logging.DEBUG)  # 设置根 logger 的最低响应级别为 DEBUG
+    root_logger.setLevel(log_level)  # 根 logger 与 LOG_LEVEL 保持一致
     root_logger.handlers.clear()  # 清除任何可能由其他库（如 discord.py）添加的旧处理器
 
     # 3. 创建控制台处理器 (stdout)，只显示 INFO 和 DEBUG
     stdout_handler = logging.StreamHandler(sys.stdout)
     stdout_handler.setFormatter(log_formatter)
-    # 从 config 文件读取控制台的日志级别
-    console_log_level = getattr(logging, config.LOG_LEVEL.upper(), logging.INFO)
-    stdout_handler.setLevel(console_log_level)
+    stdout_handler.setLevel(log_level)
     # 添加过滤器，确保 WARNING 及以上级别不会在这里输出
     stdout_handler.addFilter(lambda record: record.levelno < logging.WARNING)
 
@@ -131,7 +129,7 @@ def setup_logging():
     stderr_handler.setLevel(logging.WARNING)
     stderr_handler.setFormatter(log_formatter)
 
-    # 5. 创建文件处理器，记录所有 DEBUG 及以上级别的日志
+    # 5. 创建文件处理器，级别与 LOG_LEVEL 一致（默认 INFO，避免 DEBUG 刷爆轮转）
     #    使用 RotatingFileHandler 来自动管理日志文件大小
     from logging.handlers import RotatingFileHandler
 
@@ -146,7 +144,7 @@ def setup_logging():
         backupCount=2,
         encoding="utf-8",
     )
-    file_handler.setLevel(logging.DEBUG)  # 文件记录 DEBUG 级别
+    file_handler.setLevel(log_level)  # 文件级别跟随 LOG_LEVEL
     file_handler.setFormatter(log_formatter)
 
     # --- webui ---

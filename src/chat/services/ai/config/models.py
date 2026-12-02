@@ -154,10 +154,17 @@ class GenerationConfigParams:
     presence_penalty: Optional[float] = None
     frequency_penalty: Optional[float] = None
     thinking_budget_tokens: Optional[int] = None
+    # 扩展参数: DB generation_config 中未被识别的键会原样透传给 Provider
+    # (如 z.ai 的 reasoning_effort)
+    extra_params: Optional[Dict[str, Any]] = None
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "GenerationConfigParams":
         """从字典创建 GenerationConfigParams 实例"""
+        _known = (
+            "temperature", "top_p", "top_k", "max_output_tokens",
+            "presence_penalty", "frequency_penalty", "thinking_budget_tokens",
+        )
         return cls(
             temperature=data.get("temperature", 1.0),
             top_p=data.get("top_p", 0.95),
@@ -166,6 +173,7 @@ class GenerationConfigParams:
             presence_penalty=data.get("presence_penalty"),
             frequency_penalty=data.get("frequency_penalty"),
             thinking_budget_tokens=data.get("thinking_budget_tokens"),
+            extra_params={k: v for k, v in data.items() if k not in _known} or None,
         )
 
     def to_dict(self) -> Dict[str, Any]:
@@ -282,6 +290,10 @@ async def _load_models_from_db() -> Dict[str, ModelConfig]:
                 gen_dict = m.generation_config or {}
                 prompt_dict = m.prompt_config or {}
 
+                _known_gen_keys = {
+                    "temperature", "top_p", "top_k", "max_output_tokens",
+                    "presence_penalty", "frequency_penalty", "thinking_budget_tokens",
+                }
                 gen_config = GenerationConfigParams(
                     temperature=gen_dict.get("temperature", 1.0),
                     top_p=gen_dict.get("top_p", 0.95),
@@ -290,6 +302,10 @@ async def _load_models_from_db() -> Dict[str, ModelConfig]:
                     presence_penalty=gen_dict.get("presence_penalty", 0.0),
                     frequency_penalty=gen_dict.get("frequency_penalty", 0.0),
                     thinking_budget_tokens=gen_dict.get("thinking_budget_tokens"),
+                    extra_params={
+                        k: v for k, v in gen_dict.items() if k not in _known_gen_keys
+                    }
+                    or None,
                 )
 
                 prompt_config = PromptConfig(
@@ -408,26 +424,32 @@ def get_available_models() -> List[str]:
 
 FALLBACK_PRIORITY: Dict[str, List[str]] = {
     "gemini_custom": [
-        "deepseek",
-        "openai_compatible",
+        "zai",              # GLM 5.3 Flash (api.z.ai)
+        "gemini_vertex",    # 同系 Gemini 中转备用
+        "goldenglow_openai",
+        "deepseek",         # 顺位最低
     ],
     "deepseek": [
-        "gemini_custom",
-        "openai_compatible",
+        "zai",
+        "gemini_vertex",
+        "goldenglow_openai",
     ],
     "openai_compatible": [
+        "zai",
+        "gemini_vertex",
         "deepseek",
-        "gemini_custom",
     ],
     "grok": [
+        "zai",
+        "gemini_vertex",
+        "goldenglow_openai",
         "deepseek",
-        "openai_compatible",
-        "gemini_custom",
     ],
     "gemini_official": [
-        "gemini_custom",
+        "gemini_vertex",
+        "zai",
+        "goldenglow_openai",
         "deepseek",
-        "openai_compatible",
     ],
 }
 

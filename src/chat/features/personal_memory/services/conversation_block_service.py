@@ -9,6 +9,7 @@
 """
 
 import logging
+import re
 from datetime import datetime
 from typing import List, Dict, Optional
 
@@ -22,6 +23,7 @@ from src.chat.services.embedding_factory import (
     is_vector_enabled,
 )
 from src.chat.config import chat_config
+from src.chat.utils.emoji_normalize import normalize_emojis_for_model
 from src.config import BOT_NAME
 
 log = logging.getLogger(__name__)
@@ -99,8 +101,9 @@ class ConversationBlockService:
 
     def _clean_discord_emojis(self, text: str) -> str:
         """
-        清理 Discord 自定义表情格式 <:name:id> 和 <a:name:id>。
-        这些表情占用 token 但对语义理解没有帮助。
+        归一化 Discord 自定义表情格式 <:name:id> 和 <a:name:id>。
+        统一转为 <中文占位符>（已知）/ <name>（未知），保留语义信息，
+        供对话块存储、向量嵌入与 gather_context 检索使用。
 
         Args:
             text: 原始文本
@@ -108,12 +111,7 @@ class ConversationBlockService:
         Returns:
             清理后的文本
         """
-        # 匹配 <:name:id> 和 <a:name:id> 格式的 Discord 表情
-        # 静态表情: <:emoji_name:123456789>
-        # 动态表情: <a:emoji_name:123456789>
-        import re
-
-        cleaned = re.sub(r"<a?:[^:]+:\d+>", "", text)
+        cleaned = normalize_emojis_for_model(text)
         # 清理多余的空格
         cleaned = re.sub(r"\s+", " ", cleaned).strip()
         return cleaned

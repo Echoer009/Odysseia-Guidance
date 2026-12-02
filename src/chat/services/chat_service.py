@@ -10,6 +10,7 @@ import discord.abc
 from src.config import BOT_NAME
 from src.chat.services.ai.service import ai_service
 from src.chat.utils.prompt_utils import replace_emojis
+from src.chat.utils.emoji_normalize import normalize_emojis_for_model, sanitize_emojis_for_discord
 from src.chat.services.prompt_service import prompt_service
 from src.chat.services.config_override_service import config_override_service
 from src.chat.services.context_service_test import get_context_service  # 导入测试服务
@@ -335,7 +336,8 @@ class ChatService:
                         "role": "system",
                         "content": tool_router_prompt,
                     },
-                    {"role": "user", "content": user_content},
+                    # Stage 1 只做工具路由，直接看归一化后的文本（含 __EMOJI_x__ → <中文>）
+                    {"role": "user", "content": normalize_emojis_for_model(user_content)},
                 ]
 
             # 获取工具列表（根据 Provider 类型返回对应格式）
@@ -508,6 +510,9 @@ class ChatService:
             ai_response = ai_response[len(bot_name_prefix) :].lstrip()
         # 将多段回复的双换行符替换为单换行符
         formatted_response = ai_response.replace("\n\n", "\n")
+        # 表情安全网：把模型输出的各种表情变体收敛回白名单占位符，
+        # 删除无法渲染的表情类 token 与 Unicode emoji，再交给 replace_emojis 渲染
+        formatted_response = sanitize_emojis_for_discord(formatted_response)
         # 转换表情包占位符为Discord自定义表情
         formatted_response = replace_emojis(formatted_response)
         return formatted_response

@@ -13,6 +13,7 @@ from src import config
 from src.config import BOT_NAME
 from src.chat.config import chat_config
 from src.chat.services.config_override_service import config_override_service
+from src.chat.utils.emoji_normalize import normalize_emojis_for_model
 from src.chat.utils.database import chat_db_manager
 
 _ATTACHMENT_IMAGE_MAX_BYTES = 1 * 1024 * 1024
@@ -412,7 +413,9 @@ class MessageProcessor:
 
                             snapshot_content = getattr(snapshot, "content", None)
                             if snapshot_content is not None:
-                                snapshot_content_parts.append(snapshot_content)
+                                snapshot_content_parts.append(
+                                    normalize_emojis_for_model(snapshot_content)
+                                )
 
                             snapshot_embeds = getattr(snapshot, "embeds", None)
                             if snapshot_embeds:
@@ -526,6 +529,10 @@ class MessageProcessor:
                             combined_content = ref_sticker_text
 
                         if combined_content:
+                            # 引用内容不做图片织入，全部表情形态（含 __EMOJI_x__）统一转 <中文>
+                            combined_content = normalize_emojis_for_model(
+                                combined_content
+                            )
                             lines = combined_content.split("\n")
                             formatted_quote = "\n> ".join(lines)
 
@@ -660,8 +667,12 @@ class MessageProcessor:
     ) -> str:
         """
         清理消息内容，将对自身的@mention替换为名字，并移除其他@mention。
+        同时把 Discord 自定义表情标签统一归一为 <中文占位符>/<name>；
+        __EMOJI_name__ 图片占位符保留（prompt_service 织入图片时再转文本 token）。
         """
         content = content.replace("\\_", "_")
+
+        content = normalize_emojis_for_model(content, keep_image_placeholders=True)
 
         for user in mentions:
             mention_str_1 = f"<@{user.id}>"

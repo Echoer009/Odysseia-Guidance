@@ -85,7 +85,8 @@ BRAIN_GIRL_APP_ID = BOT_APP_ID
 VIEW_TIMEOUT = 300  # 交互视图的超时时间（秒），例如按钮、下拉菜单
 
 # --- 日志相关 ---
-LOG_LEVEL = "INFO"
+# 日志级别开关:通过环境变量 LOG_LEVEL 控制(如 INFO / DEBUG),同时作用于控制台与日志文件
+LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
 # 详细的日志格式，包含时间、级别、模块、函数和行号
 LOG_FORMAT = (
     "%(asctime)s - %(levelname)-8s - [%(name)s:%(funcName)s:%(lineno)d] - %(message)s"

@@ -82,7 +82,7 @@ class DeepSeekProvider(BaseProvider):
                     "Authorization": f"Bearer {self.api_key}",
                     "Content-Type": "application/json",
                 },
-                timeout=120.0,
+                timeout=180.0,
             )
         return self._client
 
