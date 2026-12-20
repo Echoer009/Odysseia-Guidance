@@ -1,0 +1,21 @@
+{
+  "name": "@bg/db",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "migrate": "bun src/migrate.ts"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "drizzle-orm": "^0.45.4",
+    "postgres": "^4.2.0",
+    "@bg/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.1",
+    "@electric-sql/pglite-pgvector": "^0.1.2",
+    "drizzle-kit": "^0.31.11"
+  }
+}

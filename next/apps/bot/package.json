@@ -1,0 +1,20 @@
+{
+  "name": "@bg/bot",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "bun src/main.ts"
+  },
+  "dependencies": {
+    "discord.js": "^14.28.1",
+    "@bg/core": "workspace:*",
+    "@bg/db": "workspace:*",
+    "@bg/agent": "workspace:*",
+    "@bg/tools": "workspace:*",
+    "@bg/indexer": "workspace:*",
+    "@bg/festival": "workspace:*",
+    "@bg/economy": "workspace:*",
+    "@bg/play": "workspace:*",
+    "@bg/admin": "workspace:*"
+  }
+}

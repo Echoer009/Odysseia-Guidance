@@ -1,0 +1,34 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1796641098474,
+      "tag": "0000_yellow_the_enforcers",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796645074930,
+      "tag": "0001_yearly_summary_log",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796649289580,
+      "tag": "0002_festival_memory",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796713510417,
+      "tag": "0003_daily_reply_stats",
+      "breakpoints": true
+    }
+  ]
+}

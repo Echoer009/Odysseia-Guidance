@@ -1,0 +1,17 @@
+{
+  "name": "@bg/web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "bun src/main.ts"
+  },
+  "dependencies": {
+    "@bg/admin": "workspace:*",
+    "@bg/agent": "workspace:*",
+    "@bg/core": "workspace:*",
+    "@bg/db": "workspace:*",
+    "@bg/festival": "workspace:*",
+    "drizzle-orm": "^0.45.4",
+    "sharp": "^0.34"
+  }
+}

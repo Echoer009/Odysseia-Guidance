@@ -1,0 +1,23 @@
+{
+  "name": "@bg/tools",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./search": "./src/search/index.ts",
+    "./web": "./src/web/index.ts"
+  },
+  "dependencies": {
+    "@bg/core": "workspace:*",
+    "@bg/db": "workspace:*",
+    "@earendil-works/pi-agent-core": "1.7.0",
+    "@earendil-works/pi-schema": "^1.7.0",
+    "discord.js": "^14.28.1",
+    "drizzle-orm": "^0.45.4",
+    "sharp": "^0.34.4"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.1",
+    "@electric-sql/pglite-pgvector": "^0.1.2"
+  }
+}

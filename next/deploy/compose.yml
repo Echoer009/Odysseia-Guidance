@@ -1,0 +1,74 @@
+# 新系统：数据库 + 迁移 + bot + 小应用后端。在 deploy/ 目录下执行 docker compose。
+# 与旧系统并存：容器名都带 bg_ 前缀，数据库是独立的新实例。
+name: bg
+
+x-app: &app
+  image: brain-girl-next:latest
+  env_file: .env
+  restart: unless-stopped
+
+services:
+  db:
+    image: paradedb/paradedb:latest-pg16
+    container_name: bg_db
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - ./pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      retries: 20
+    restart: unless-stopped
+
+  # 建表/升级，跑完退出；bot 和 web 等它成功后才启动
+  migrate:
+    <<: *app
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    command: bun packages/db/src/migrate.ts
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  bot:
+    <<: *app
+    container_name: bg_bot
+    command: bun apps/bot/src/main.ts
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    networks: [default, odysseia]
+
+  web:
+    <<: *app
+    container_name: bg_web
+    command: bun apps/web/src/main.ts
+    environment:
+      WEB_DIST_DIR: /srv/web
+      PHOTO_DATA_DIR: /srv/photo
+      LEGAL_DIR: /srv/legal
+    # 前端暂时沿用旧仓库的构建产物（管理后台已内置在镜像 apps/admin-ui）；端口与旧容器一致，Caddy 只需把上游换成 bg_web
+    volumes:
+      - ${OLD_REPO}/src/lobby/dist:/srv/web/lobby:ro
+      - ${OLD_REPO}/src/guidance/dist:/srv/web/guidance:ro
+      - ${OLD_REPO}/src/diary/dist:/srv/web/diary:ro
+      - ${OLD_REPO}/src/chat/features/games/blackjack-web/dist:/srv/web/blackjack:ro
+      - ${OLD_REPO}/src/chat/features/games/riddle-web/dist:/srv/web/riddle:ro
+      - ${OLD_REPO}/src/chat/features/photo_wall/dist:/srv/web/photo:ro
+      - ${OLD_REPO}/src/admin/legal:/srv/legal:ro
+      - ./photo:/srv/photo
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    networks: [default, odysseia]
+
+networks:
+  # 旧系统的网络：Caddy、Ollama、new-api 都在里面
+  odysseia:
+    external: true
+    name: odysseia-guidance_bot_network

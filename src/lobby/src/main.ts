@@ -60,8 +60,14 @@ function showChildFrame() {
 }
 
 function createChildIframe(module: string) {
-  childFrame.src = `/${module}/`
   window.addEventListener('message', (event: MessageEvent) => {
+    if (event.source !== childFrame.contentWindow || event.origin !== window.location.origin) return
+    if (module === 'world') {
+      if (event.data?.type !== 'WORLD_READY') return
+      // Only send the scoped world session into the game, never the Discord token.
+      void openWorld()
+      return
+    }
     if (event.data?.type === 'CHILD_READY') {
       childFrame.contentWindow?.postMessage(
         {
@@ -69,11 +75,26 @@ function createChildIframe(module: string) {
           accessToken,
           user: currentUser,
         },
-        '*',
+        window.location.origin,
       )
       showChildFrame()
     }
   })
+  childFrame.src = `/${module}/`
+}
+
+async function openWorld() {
+  let session: { token: string; user: { id: string } } | null = null
+  try {
+    const response = await fetch('/world/api/auth/lobby', {
+      method: 'POST', credentials: 'omit', headers: { Authorization: `Bearer ${accessToken}` },
+    })
+    if (response.ok) session = await response.json()
+  } catch {
+    console.warn('[Lobby] World session unavailable')
+  }
+  childFrame.contentWindow?.postMessage({ type: 'WORLD_SESSION', session }, window.location.origin)
+  showChildFrame()
 }
 
 async function main() {
